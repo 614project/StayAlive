@@ -1,6 +1,7 @@
 package dev.stayalive
 
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -21,6 +22,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val ui = getSharedPreferences("ui", MODE_PRIVATE)
+        // 액티비티가 떠 있는 상태에서 채널을 만들어야 Android 13+ 에서 알림 권한 팝업이 뜬다
+        Keys.ensureChannel(this)
         val pad = (16 * resources.displayMetrics.density).toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -57,6 +60,9 @@ class MainActivity : Activity() {
         }
         btn("2. 세션 유지 시작") {
             currentUrl()?.let {
+                if (!notificationsEnabled()) {
+                    Toast.makeText(this, "알림이 꺼져 있어 상태 표시가 안 보입니다. '알림 설정'에서 켜 주세요", Toast.LENGTH_LONG).show()
+                }
                 startForegroundService(
                     Intent(this, KeepAliveService::class.java).putExtra(KeepAliveService.EXTRA_URL, it)
                 )
@@ -93,13 +99,17 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
+    private fun notificationsEnabled() =
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
+
     override fun onResume() {
         super.onResume()
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         val bat = pm.isIgnoringBatteryOptimizations(packageName)
         val ovl = Settings.canDrawOverlays(this)
         status.text = "배터리 최적화 제외: ${if (bat) "✅" else "❌"}\n" +
-            "오버레이 권한: ${if (ovl) "✅" else "❌"}\n\n" +
+            "오버레이 권한: ${if (ovl) "✅" else "❌"}\n" +
+            "알림 허용: ${if (notificationsEnabled()) "✅" else "❌"}\n\n" +
             "삼성/샤오미 등은 설정 > 앱 > StayAlive 에서 '절전 안 함/자동 시작 허용/최근 앱 잠금'도 켜세요."
     }
 }

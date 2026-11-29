@@ -2,7 +2,6 @@ package dev.stayalive
 
 import android.app.AlarmManager
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -33,9 +32,9 @@ class KeepAliveService : Service() {
 
     companion object {
         const val ACTION_STOP = "dev.stayalive.STOP"
+        const val ACTION_RELOAD = "dev.stayalive.RELOAD"
         const val EXTRA_URL = "url"
 
-        private const val CHANNEL = "stayalive"
         private const val NOTIF_ID = 1
 
         // ===== 튜닝 값 =====
@@ -72,6 +71,9 @@ class KeepAliveService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var ticks = 0
     private var lastLoadWall = 0L
+    private var lastPingWall = 0L
+    private var sessionStartWall = 0L
+    private var state = "시작 중…"
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -79,10 +81,8 @@ class KeepAliveService : Service() {
         super.onCreate()
         instance = this
         prefs = getSharedPreferences(Keys.PREFS, MODE_PRIVATE)
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "StayAlive", NotificationManager.IMPORTANCE_LOW)
-        )
+        Keys.ensureChannel(this)
+        sessionStartWall = System.currentTimeMillis()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -91,13 +91,22 @@ class KeepAliveService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_RELOAD) {
+            if (webView != null) {
+                state = "새로고침 중…"
+                updateNotification()
+                webView?.reload()
+                return START_STICKY
+            }
+            // 서비스가 막 되살아난 경우엔 아래 일반 시작 경로로 진행
+        }
 
         val newUrl = intent?.getStringExtra(EXTRA_URL)
         if (newUrl != null) prefs.edit().putString(Keys.URL, newUrl).commit()
         prefs.edit().putBoolean(Keys.ENABLED, true).commit()
 
         // 5초 규칙: 무조건 먼저 호출
-        startForeground(NOTIF_ID, buildNotification("시작 중…"))
+        startForeground(NOTIF_ID, buildNotification())
 
         val url = prefs.getString(Keys.URL, null)
         if (url == null) {
@@ -147,7 +156,10 @@ class KeepAliveService : Service() {
                 // Chromium 스로틀링 방지
                 it.onResume()
                 it.resumeTimers()
-                if (ticks % PING_EVERY_TICKS == 0) it.evaluateJavascript(PING_JS, null)
+                if (ticks % PING_EVERY_TICKS == 0) {
+                    it.evaluateJavascript(PING_JS, null)
+                    lastPingWall = System.currentTimeMillis()
+                }
                 if (RELOAD_EVERY_TICKS > 0 && ticks % RELOAD_EVERY_TICKS == 0) it.reload()
             }
             android.webkit.CookieManager.getInstance().flush()
@@ -164,6 +176,7 @@ class KeepAliveService : Service() {
         wv.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, u: String) {
                 lastLoadWall = System.currentTimeMillis()
+                state = "세션 유지 중"
                 android.webkit.CookieManager.getInstance().flush()
                 updateNotification()
             }
@@ -171,11 +184,17 @@ class KeepAliveService : Service() {
             override fun onReceivedError(
                 view: WebView, req: WebResourceRequest, err: WebResourceError
             ) {
-                if (req.isForMainFrame) handler.postDelayed({ webView?.reload() }, 30_000)
+                if (req.isForMainFrame) {
+                    state = "연결 오류 · 30초 후 재시도"
+                    updateNotification()
+                    handler.postDelayed({ webView?.reload() }, 30_000)
+                }
             }
 
             // 렌더러 프로세스가 죽으면 WebView 를 새로 만든다
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                state = "페이지 복구 중…"
+                updateNotification()
                 destroyWebView()
                 handler.postDelayed({
                     prefs.getString(Keys.URL, null)?.let { ensureWebView(it) }
@@ -237,30 +256,47 @@ class KeepAliveService : Service() {
     }
 
     // ---------- 알림 ----------
-    private fun buildNotification(text: String): Notification {
+    private fun hhmm(t: Long) =
+        if (t == 0L) "-" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t))
+
+    private fun buildNotification(): Notification {
+        val url = prefs.getString(Keys.URL, null)
+        val host = url?.let { android.net.Uri.parse(it).host } ?: "사이트 없음"
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        val reload = PendingIntent.getService(
+            this, 3, Intent(this, KeepAliveService::class.java).setAction(ACTION_RELOAD),
+            PendingIntent.FLAG_IMMUTABLE
         )
         val stop = PendingIntent.getService(
             this, 1, Intent(this, KeepAliveService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE
         )
+        val detail = "마지막 로드 ${hhmm(lastLoadWall)} · 마지막 핑 ${hhmm(lastPingWall)}"
+        val big = "$state\n$host\n$detail\n시작 ${hhmm(sessionStartWall)} (오른쪽 시간은 유지 경과)"
         @Suppress("DEPRECATION")
-        return Notification.Builder(this, CHANNEL)
+        return Notification.Builder(this, Keys.CHANNEL)
             .setSmallIcon(android.R.drawable.ic_popup_sync)
-            .setContentTitle("StayAlive")
-            .setContentText(text)
+            .setContentTitle("$state · $host")
+            .setContentText(detail)
+            .setStyle(Notification.BigTextStyle().bigText(big))
+            .setWhen(sessionStartWall)
+            .setShowWhen(true)
+            .setUsesChronometer(true)          // 알림에 경과 시간 타이머 표시
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
+            .addAction(android.R.drawable.ic_popup_sync, "새로고침", reload)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "중지", stop)
             .build()
     }
 
+    /** 매 틱마다 다시 게시 → 사용자가 스와이프로 지워도 1분 안에 다시 나타남 */
     private fun updateNotification() {
-        val time = if (lastLoadWall == 0L) "-" else
-            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(lastLoadWall))
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIF_ID, buildNotification("세션 유지 중 · 마지막 로드 $time"))
+        nm.notify(NOTIF_ID, buildNotification())
     }
 }
