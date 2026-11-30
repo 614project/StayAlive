@@ -1,10 +1,18 @@
 name: release
-# v1.2 같은 태그를 푸시하면 APK 를 빌드해서 GitHub 릴리즈에 첨부한다
+# v1.2 같은 태그를 푸시하거나, Actions 탭에서 태그 이름을 넣고 직접 실행하면
+# APK 를 빌드해서 GitHub 릴리즈에 첨부한다 (직접 실행 시 태그는 현재 커밋에 새로 만든다)
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "릴리즈 태그 (예: v1.2)"
+        required: true
 permissions:
   contents: write
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -16,9 +24,11 @@ jobs:
         with: { gradle-version: "8.7" }
       - run: gradle assembleDebug --no-daemon
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk "StayAlive-${GITHUB_REF_NAME}.apk"
+        run: cp app/build/outputs/apk/debug/app-debug.apk "StayAlive-${TAG}.apk"
       - uses: softprops/action-gh-release@v2
         with:
-          name: StayAlive ${{ github.ref_name }}
-          body_path: .github/release-notes/${{ github.ref_name }}.md
-          files: StayAlive-${{ github.ref_name }}.apk
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          name: StayAlive ${{ env.TAG }}
+          body_path: .github/release-notes/${{ env.TAG }}.md
+          files: StayAlive-${{ env.TAG }}.apk
