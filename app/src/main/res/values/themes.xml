@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 실제 색은 Compose 의 StayAliveTheme 이 정한다. 여기서는 첫 프레임 전 창 배경만 맞춘다 -->
+    <style name="Theme.StayAlive" parent="@android:style/Theme.Material.Light.NoActionBar" />
+</resources>
