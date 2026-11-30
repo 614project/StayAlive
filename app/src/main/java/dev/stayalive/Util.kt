@@ -64,10 +64,14 @@ fun Activity.hideStatusBar() {
     }
 }
 
-/** 상단 바용 인셋. 상태바를 숨겨도 노치/펀치홀 영역은 피해서 버튼과 제목이 가려지지 않게 한다 */
+/**
+ * 상단 바용 인셋. 상태바를 숨기면 위쪽 인셋이 0 이 되어 상단 바가 화면 맨 위(원래 상태바 자리)까지 올라간다.
+ * 노치/펀치홀은 위쪽으로는 피하지 않는다 → 그러면 상태바 높이만큼 빈 띠가 남아 풀스크린이 안 되기 때문.
+ * 가로 모드에서 옆으로 튀어나온 노치만 좌우로 피한다
+ */
 val topBarInsets: WindowInsets
-    @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout)
-        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+    @Composable get() = WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+        .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
 
 object WebNav {
     /** WebActivity 로 넘기는 시작 URL */

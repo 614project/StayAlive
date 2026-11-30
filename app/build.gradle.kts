@@ -12,8 +12,8 @@ android {
         minSdk = 26
         // Termux 방식: 낮은 targetSdk 로 최신 안드로이드의 FGS 타입/타임아웃 규제를 피함 (사이드로딩 전용)
         targetSdk = 28
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
     signingConfigs {
         // 저장소에 고정된 디버그 키. CI 러너는 매번 새 디버그 키를 만들기 때문에
