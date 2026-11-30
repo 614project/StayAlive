@@ -12,8 +12,8 @@ android {
         minSdk = 26
         // Termux 방식: 낮은 targetSdk 로 최신 안드로이드의 FGS 타입/타임아웃 규제를 피함 (사이드로딩 전용)
         targetSdk = 28
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
     signingConfigs {
         // 저장소에 고정된 디버그 키. CI 러너는 매번 새 디버그 키를 만들기 때문에
@@ -45,6 +45,7 @@ android {
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.06.00"))
     implementation("androidx.activity:activity-compose:1.9.0")
+    implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")

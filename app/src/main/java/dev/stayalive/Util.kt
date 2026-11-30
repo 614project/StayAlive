@@ -1,12 +1,23 @@
 package dev.stayalive
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.runtime.Composable
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 object Keys {
     const val PREFS = "stayalive"   // :web 프로세스 전용 (서비스/부트리시버만 접근)
@@ -40,4 +51,27 @@ fun WebView.applyKeepAliveSettings() {
     val cm = CookieManager.getInstance()
     cm.setAcceptCookie(true)
     cm.setAcceptThirdPartyCookies(this, true)
+}
+
+/**
+ * 상단 상태표시줄을 숨겨 콘텐츠가 화면 전체를 쓰게 한다. 위에서 쓸어내리면 잠깐 나타났다가 다시 숨는다.
+ * 다른 앱/알림창에서 돌아오면 시스템이 다시 보여 줄 수 있으므로 포커스를 얻을 때마다 다시 호출한다.
+ */
+fun Activity.hideStatusBar() {
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        hide(WindowInsetsCompat.Type.statusBars())
+    }
+}
+
+/** 상단 바용 인셋. 상태바를 숨겨도 노치/펀치홀 영역은 피해서 버튼과 제목이 가려지지 않게 한다 */
+val topBarInsets: WindowInsets
+    @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+
+object WebNav {
+    /** WebActivity 로 넘기는 시작 URL */
+    const val EXTRA_URL = "url"
+    /** true: 열려 있는 사이트와 URL 이 다르면 새로 연다. false(재방문): 열린 사이트를 그대로 앞으로 가져온다 */
+    const val EXTRA_OPEN_FRESH = "open_fresh"
 }

@@ -21,9 +21,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.union
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -48,6 +52,9 @@ import dev.stayalive.ui.theme.StayAliveTheme
  *
  * target="_blank" 링크나 window.open() 으로 열리는 새 창은 탭 스택에 쌓아서 보여준다.
  * (팝업 WebView 를 opener 와 연결해 두기 때문에 OAuth 팝업 로그인처럼 window.opener 를 쓰는 흐름도 동작)
+ *
+ * 상단 헤더의 "홈" 버튼이나 마지막 뒤로가기는 이 액티비티를 끝내지 않고 홈 화면만 앞으로 가져온다.
+ * 그래서 홈에서 "사이트 재방문" 을 누르면 같은 WebView(로그인 상태·스크롤·입력값 포함)가 그대로 다시 보인다.
  */
 class WebActivity : ComponentActivity() {
     private lateinit var container: FrameLayout
@@ -56,6 +63,8 @@ class WebActivity : ComponentActivity() {
     private var currentTabLabel by mutableStateOf("")
     private var loadingProgress by mutableIntStateOf(0)
     private var pageLoading by mutableStateOf(false)
+    /** 이 화면을 처음 연(또는 마지막으로 새로 연) 주소. 같은 주소로 다시 열면 재접속하지 않는다 */
+    private var startUrl: String? = null
 
     private val client = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -104,6 +113,7 @@ class WebActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        hideStatusBar()
         container = FrameLayout(this)
         onBackPressedDispatcher.addCallback(this) { handleBack() }
 
@@ -114,32 +124,54 @@ class WebActivity : ComponentActivity() {
                     // 그래야 로그인 폼 입력란이 키보드에 가려지지 않는다
                     contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.ime),
                     topBar = {
-                        // 탭이 하나일 때는 topBar 를 아예 비워 두어야 Scaffold 가 상태바 인셋을 상단 패딩으로 쓴다
-                        if (tabCount > 1) {
-                            TopAppBar(
-                                title = {
-                                    Column {
+                        TopAppBar(
+                            windowInsets = topBarInsets,
+                            navigationIcon = {
+                                // 사이트를 닫지 않고 홈 화면으로만 돌아간다
+                                TextButton(onClick = { goHome() }) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_arrow_back),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("홈")
+                                }
+                            },
+                            title = {
+                                Column {
+                                    if (tabCount > 1) {
                                         Text(
                                             "열린 탭 ${tabCount}개",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.primary
                                         )
-                                        Text(
-                                            currentTabLabel,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
-                                },
-                                actions = {
+                                    Text(
+                                        currentTabLabel,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            },
+                            actions = {
+                                IconButton(onClick = { tabs.lastOrNull()?.reload() }) {
+                                    Icon(painterResource(R.drawable.ic_refresh), contentDescription = "새로고침")
+                                }
+                                if (tabCount > 1) {
                                     TextButton(onClick = { tabs.lastOrNull()?.let { closeTab(it) } }) {
                                         Icon(painterResource(R.drawable.ic_close), contentDescription = null)
                                         Text("탭 닫기")
                                     }
+                                } else {
+                                    // 사이트를 완전히 끝내고 싶을 때만 쓰는 버튼 (홈 버튼은 사이트를 살려 둔다)
+                                    IconButton(onClick = { finish() }) {
+                                        Icon(painterResource(R.drawable.ic_close), contentDescription = "사이트 닫기")
+                                    }
                                 }
-                            )
-                        }
+                            }
+                        )
                     }
                 ) { contentPadding ->
                     Box(
@@ -166,7 +198,41 @@ class WebActivity : ComponentActivity() {
             }
         }
 
-        newTab().loadUrl(intent.getStringExtra("url") ?: "about:blank")
+        val url = intent.getStringExtra(WebNav.EXTRA_URL) ?: "about:blank"
+        startUrl = url
+        newTab().loadUrl(url)
+    }
+
+    /**
+     * 홈에서 다시 들어올 때(FLAG_ACTIVITY_REORDER_TO_FRONT) 불린다.
+     * 재방문이면 아무것도 다시 불러오지 않는다. "사이트 열고 로그인" 으로 다른 주소를 열었을 때만 새로 연다.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val url = intent.getStringExtra(WebNav.EXTRA_URL) ?: return
+        if (!intent.getBooleanExtra(WebNav.EXTRA_OPEN_FRESH, false) || url == startUrl) return
+        startUrl = url
+        // 팝업 탭은 정리하고 첫 탭에서 새 주소를 연다
+        while (tabs.size > 1) {
+            val wv = tabs.removeAt(tabs.lastIndex)
+            container.removeView(wv)
+            wv.destroy()
+        }
+        (tabs.firstOrNull() ?: newTab()).loadUrl(url)
+        updateBar()
+    }
+
+    /** 사이트(WebView)는 그대로 살려 둔 채 홈 화면을 앞으로 가져온다 */
+    private fun goHome() {
+        CookieManager.getInstance().flush()
+        // 로그인 직후 홈으로 돌아가는 경우가 많으므로 백그라운드 WebView 도 새 세션으로 맞춰 둔다
+        KeepAliveService.instance?.reloadPage()
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                .putExtra(MainActivity.EXTRA_FROM_WEB, true)
+        )
     }
 
     private fun newTab(): WebView {
@@ -231,8 +297,14 @@ class WebActivity : ComponentActivity() {
             top == null -> finish()
             top.canGoBack() -> top.goBack()
             tabs.size > 1 -> closeTab(top)
-            else -> finish()
+            // 마지막 뒤로가기도 사이트를 닫지 않고 홈으로만 돌아간다
+            else -> goHome()
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideStatusBar()
     }
 
     override fun onPause() {
