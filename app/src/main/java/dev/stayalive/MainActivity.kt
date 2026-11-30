@@ -1,5 +1,6 @@
 package dev.stayalive
 
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.SharedPreferences
@@ -18,11 +19,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,21 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.BatterySaver
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Login
-import androidx.compose.material.icons.rounded.NotificationsNone
-import androidx.compose.material.icons.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,10 +43,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,7 +60,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -89,8 +79,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         uiPrefs = getSharedPreferences("ui", MODE_PRIVATE)
-        sessionActive.value = getSharedPreferences(Keys.PREFS, MODE_PRIVATE)
-            .getBoolean(Keys.ENABLED, false)
+        refreshSessionState()
         // 액티비티가 떠 있는 상태에서 채널을 만들어야 Android 13+ 에서 알림 권한 팝업이 뜬다
         Keys.ensureChannel(this)
 
@@ -182,8 +171,27 @@ class MainActivity : ComponentActivity() {
     private fun notificationsEnabled() =
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
 
+    /**
+     * 세션 상태는 서비스(:web 프로세스)가 실제로 떠 있는지로 판단한다.
+     * Keys.PREFS 는 :web 프로세스가 쓰는 파일이라 메인 프로세스에서 읽으면 캐시된 옛 값이 보인다.
+     * (Android 8+ 에서 getRunningServices 는 자기 앱의 서비스만 돌려주므로 이 용도로는 계속 쓸 수 있다)
+     */
+    @Suppress("DEPRECATION")
+    private fun refreshSessionState() {
+        val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+        sessionActive.value = am.getRunningServices(Int.MAX_VALUE)
+            .any { it.service.className == KeepAliveService::class.java.name && it.started }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // 알림창을 내렸다 올리면 포커스가 돌아온다 → 알림에서 중지한 경우도 반영
+        if (hasFocus) refreshSessionState()
+    }
+
     override fun onResume() {
         super.onResume()
+        refreshSessionState()
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         batteryAllowed.value = pm.isIgnoringBatteryOptimizations(packageName)
         overlayAllowed.value = Settings.canDrawOverlays(this)
@@ -209,6 +217,8 @@ private fun StayAliveDashboard(
     onOpenGuide: () -> Unit
 ) {
     Scaffold(
+        // 엣지 투 엣지에서는 키보드가 창을 줄여 주지 않으므로 IME 인셋을 직접 반영한다
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.ime),
         topBar = {
             TopAppBar(
                 title = {
@@ -221,7 +231,7 @@ private fun StayAliveDashboard(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                Icons.Rounded.Sync,
+                                painterResource(R.drawable.ic_sync),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer
                             )
@@ -239,7 +249,7 @@ private fun StayAliveDashboard(
                 },
                 actions = {
                     IconButton(onClick = onNotificationSettings) {
-                        Icon(Icons.Rounded.NotificationsNone, contentDescription = "알림 설정")
+                        Icon(painterResource(R.drawable.ic_notifications_none), contentDescription = "알림 설정")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -313,7 +323,7 @@ private fun SessionHero(active: Boolean) {
                     }
                 }
                 Icon(
-                    Icons.Rounded.Sync,
+                    painterResource(R.drawable.ic_sync),
                     contentDescription = null,
                     modifier = Modifier.size(36.dp),
                     tint = content.copy(alpha = 0.55f)
@@ -357,11 +367,11 @@ private fun SiteInput(
             modifier = Modifier.fillMaxWidth(),
             textStyle = MaterialTheme.typography.bodyLarge,
             placeholder = { Text("https://example.com") },
-            leadingIcon = { Icon(Icons.Rounded.Language, contentDescription = null) },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_language), contentDescription = null) },
             trailingIcon = {
                 if (url.isNotEmpty()) {
                     IconButton(onClick = { onUrlChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "주소 지우기")
+                        Icon(painterResource(R.drawable.ic_close), contentDescription = "주소 지우기")
                     }
                 }
             },
@@ -408,7 +418,7 @@ private fun StartActions(
                 }
                 Spacer(Modifier.width(8.dp))
                 Icon(
-                    Icons.AutoMirrored.Rounded.Login,
+                    painterResource(R.drawable.ic_login),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
                 )
@@ -434,22 +444,22 @@ private fun StartActions(
                 style = MaterialTheme.typography.titleMedium
             )
             Spacer(Modifier.weight(1f))
-            Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+            Icon(painterResource(R.drawable.ic_play_arrow), contentDescription = null)
         }
-        if (active) {
-            TextButton(
-                onClick = onStopSession,
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(top = 4.dp),
-                colors = ButtonDefaults.textButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error
-                )
-            ) {
-                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("세션 유지 중지")
-            }
+        // 상태 표시가 늦게 갱신되더라도 언제든 중지할 수 있도록 중지 버튼은 항상 보여 준다
+        TextButton(
+            onClick = onStopSession,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(top = 4.dp),
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = if (active) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        ) {
+            Icon(painterResource(R.drawable.ic_stop), contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("세션 유지 중지")
         }
     }
 }
@@ -502,7 +512,7 @@ private fun PermissionSettings(
         ) {
             Column {
                 PermissionRow(
-                    icon = Icons.Rounded.BatterySaver,
+                    icon = painterResource(R.drawable.ic_battery_saver),
                     title = "배터리 최적화 제외",
                     description = "절전 모드의 실행 제한을 해제합니다",
                     allowed = batteryAllowed,
@@ -510,7 +520,7 @@ private fun PermissionSettings(
                 )
                 SettingsDivider()
                 PermissionRow(
-                    icon = Icons.Rounded.Layers,
+                    icon = painterResource(R.drawable.ic_layers),
                     title = "오버레이 권한",
                     description = "웹 타이머의 스로틀링을 완화합니다",
                     allowed = overlayAllowed,
@@ -518,7 +528,7 @@ private fun PermissionSettings(
                 )
                 SettingsDivider()
                 PermissionRow(
-                    icon = Icons.Rounded.NotificationsNone,
+                    icon = painterResource(R.drawable.ic_notifications_none),
                     title = "알림 허용",
                     description = "세션 상태와 빠른 제어를 표시합니다",
                     allowed = notificationsAllowed,
@@ -539,7 +549,7 @@ private fun SettingsDivider() {
 
 @Composable
 private fun PermissionRow(
-    icon: ImageVector,
+    icon: Painter,
     title: String,
     description: String,
     allowed: Boolean,
@@ -597,7 +607,7 @@ private fun PermissionRow(
             )
         }
         Icon(
-            Icons.Rounded.ChevronRight,
+            painterResource(R.drawable.ic_chevron_right),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -634,7 +644,7 @@ private fun ManufacturerGuide(onClick: () -> Unit) {
                 }
                 Spacer(Modifier.width(16.dp))
                 Icon(
-                    Icons.AutoMirrored.Rounded.OpenInNew,
+                    painterResource(R.drawable.ic_open_in_new),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onTertiaryContainer
                 )
@@ -643,7 +653,7 @@ private fun ManufacturerGuide(onClick: () -> Unit) {
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.Top) {
             Icon(
-                Icons.Rounded.CheckCircle,
+                painterResource(R.drawable.ic_check_circle),
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
                 tint = MaterialTheme.colorScheme.primary

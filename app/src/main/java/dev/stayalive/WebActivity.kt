@@ -13,18 +13,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.foundation.layout.union
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -32,7 +35,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -105,50 +110,58 @@ class WebActivity : ComponentActivity() {
         setContent {
             StayAliveTheme {
                 Scaffold(
+                    // 엣지 투 엣지에서는 키보드가 창을 줄여 주지 않으므로 IME 인셋을 직접 반영한다.
+                    // 그래야 로그인 폼 입력란이 키보드에 가려지지 않는다
+                    contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.ime),
                     topBar = {
-                        Column {
-                            if (tabCount > 1) {
-                                TopAppBar(
-                                    title = {
-                                        Column {
-                                            Text(
-                                                "열린 탭 ${tabCount}개",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Text(
-                                                currentTabLabel,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    },
-                                    actions = {
-                                        TextButton(onClick = { tabs.lastOrNull()?.let { closeTab(it) } }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = null)
-                                            Text("탭 닫기")
-                                        }
+                        // 탭이 하나일 때는 topBar 를 아예 비워 두어야 Scaffold 가 상태바 인셋을 상단 패딩으로 쓴다
+                        if (tabCount > 1) {
+                            TopAppBar(
+                                title = {
+                                    Column {
+                                        Text(
+                                            "열린 탭 ${tabCount}개",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            currentTabLabel,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                )
-                            }
-                            if (pageLoading) {
-                                LinearProgressIndicator(
-                                    progress = { loadingProgress / 100f },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(3.dp)
-                                )
-                            }
+                                },
+                                actions = {
+                                    TextButton(onClick = { tabs.lastOrNull()?.let { closeTab(it) } }) {
+                                        Icon(painterResource(R.drawable.ic_close), contentDescription = null)
+                                        Text("탭 닫기")
+                                    }
+                                }
+                            )
                         }
                     }
                 ) { contentPadding ->
-                    AndroidView(
-                        factory = { container },
-                        modifier = Modifier
+                    Box(
+                        Modifier
                             .fillMaxSize()
                             .padding(contentPadding)
-                    )
+                    ) {
+                        AndroidView(
+                            factory = { container },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        // 진행 바는 WebView 위에 겹쳐 그린다 → 로딩할 때마다 WebView 크기가 바뀌지 않음
+                        if (pageLoading) {
+                            LinearProgressIndicator(
+                                progress = { loadingProgress / 100f },
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
