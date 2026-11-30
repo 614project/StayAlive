@@ -263,7 +263,10 @@ class KeepAliveService : Service() {
         val url = prefs.getString(Keys.URL, null)
         val host = url?.let { android.net.Uri.parse(it).host } ?: "사이트 없음"
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+            this, 0,
+            // 이미 떠 있는 홈 화면을 앞으로 가져온다 (홈이 계속 쌓이지 않게, 열린 사이트도 그대로 둠)
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            PendingIntent.FLAG_IMMUTABLE
         )
         val reload = PendingIntent.getService(
             this, 3, Intent(this, KeepAliveService::class.java).setAction(ACTION_RELOAD),

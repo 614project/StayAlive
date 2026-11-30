@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -39,6 +40,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,10 +76,22 @@ class MainActivity : ComponentActivity() {
     private val overlayAllowed = mutableStateOf(false)
     private val notificationsAllowed = mutableStateOf(false)
     private val sessionActive = mutableStateOf(false)
+    /** 홈 뒤에 사이트 화면(WebActivity)이 살아 있는지. true 면 "사이트 재방문" 버튼을 보여 준다 */
+    private val webOpen = mutableStateOf(false)
+
+    /** 사이트가 열려 있을 때 홈에서 뒤로가기를 누르면, 홈을 닫고 사이트가 튀어나오는 대신 앱 전체를 뒤로 보낸다 */
+    private val backToBackground = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            moveTaskToBack(true)
+        }
+    }
+    private val recheckWeb = Runnable { refreshWebState() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        hideStatusBar()
+        onBackPressedDispatcher.addCallback(this, backToBackground)
         uiPrefs = getSharedPreferences("ui", MODE_PRIVATE)
         refreshSessionState()
         // 액티비티가 떠 있는 상태에서 채널을 만들어야 Android 13+ 에서 알림 권한 팝업이 뜬다
@@ -91,10 +105,12 @@ class MainActivity : ComponentActivity() {
                     url = url,
                     onUrlChange = { url = it },
                     sessionActive = sessionActive.value,
+                    webOpen = webOpen.value,
                     batteryAllowed = batteryAllowed.value,
                     overlayAllowed = overlayAllowed.value,
                     notificationsAllowed = notificationsAllowed.value,
                     onOpenSite = { openSite(url) },
+                    onRevisitSite = { revisitSite() },
                     onStartSession = { startSession(url) },
                     onStopSession = { stopSession() },
                     onBatterySettings = { openBatterySettings() },
@@ -120,9 +136,54 @@ class MainActivity : ComponentActivity() {
         return url
     }
 
+    /**
+     * 사이트 화면이 이미 열려 있으면 새로 만들지 않고 앞으로 가져온다(REORDER_TO_FRONT).
+     * 주소가 같으면 재접속 없이 그대로 보여 주고, 주소를 바꿨을 때만 새 주소를 연다
+     */
     private fun openSite(rawUrl: String) {
         validatedUrl(rawUrl)?.let {
-            startActivity(Intent(this, WebActivity::class.java).putExtra("url", it))
+            startActivity(
+                Intent(this, WebActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    .putExtra(WebNav.EXTRA_URL, it)
+                    .putExtra(WebNav.EXTRA_OPEN_FRESH, true)
+            )
+        }
+    }
+
+    /** 열려 있던 사이트 화면을 그대로(로그인 상태·현재 페이지 유지) 다시 띄운다 */
+    private fun revisitSite() {
+        startActivity(
+            Intent(this, WebActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                // 사이트 화면이 시스템에 의해 정리된 경우에만 이 주소로 새로 열린다
+                .putExtra(WebNav.EXTRA_URL, uiPrefs.getString("url", null) ?: "about:blank")
+                .putExtra(WebNav.EXTRA_OPEN_FRESH, false)
+        )
+    }
+
+    /**
+     * 같은 태스크에 홈 말고 다른 액티비티(=사이트 화면)가 남아 있으면 사이트가 열려 있는 것이다.
+     * WebActivity 는 :web 프로세스라 직접 물어볼 수 없어서 태스크 정보로 판단한다
+     */
+    private fun refreshWebState() {
+        val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+        val open = try {
+            am.appTasks.any { it.taskInfo.numActivities > 1 }
+        } catch (_: Exception) {
+            false
+        }
+        webOpen.value = open
+        backToBackground.isEnabled = open
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // 사이트 화면의 "홈" 버튼으로 돌아온 경우: 사이트가 뒤에 살아 있다
+        if (intent.getBooleanExtra(EXTRA_FROM_WEB, false)) {
+            webOpen.value = true
+            backToBackground.isEnabled = true
         }
     }
 
@@ -186,7 +247,10 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // 알림창을 내렸다 올리면 포커스가 돌아온다 → 알림에서 중지한 경우도 반영
-        if (hasFocus) refreshSessionState()
+        if (hasFocus) {
+            refreshSessionState()
+            hideStatusBar()
+        }
     }
 
     override fun onResume() {
@@ -196,6 +260,19 @@ class MainActivity : ComponentActivity() {
         batteryAllowed.value = pm.isIgnoringBatteryOptimizations(packageName)
         overlayAllowed.value = Settings.canDrawOverlays(this)
         notificationsAllowed.value = notificationsEnabled()
+        refreshWebState()
+        // 사이트 화면을 "닫기" 로 끝낸 직후에는 태스크 정보에 아직 남아 있을 수 있어 잠시 뒤 한 번 더 확인
+        window.decorView.removeCallbacks(recheckWeb)
+        window.decorView.postDelayed(recheckWeb, 600)
+    }
+
+    override fun onPause() {
+        window.decorView.removeCallbacks(recheckWeb)
+        super.onPause()
+    }
+
+    companion object {
+        const val EXTRA_FROM_WEB = "from_web"
     }
 }
 
@@ -205,10 +282,12 @@ private fun StayAliveDashboard(
     url: String,
     onUrlChange: (String) -> Unit,
     sessionActive: Boolean,
+    webOpen: Boolean,
     batteryAllowed: Boolean,
     overlayAllowed: Boolean,
     notificationsAllowed: Boolean,
     onOpenSite: () -> Unit,
+    onRevisitSite: () -> Unit,
     onStartSession: () -> Unit,
     onStopSession: () -> Unit,
     onBatterySettings: () -> Unit,
@@ -221,6 +300,8 @@ private fun StayAliveDashboard(
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.ime),
         topBar = {
             TopAppBar(
+                // 상태바를 숨겨도 노치/펀치홀은 피한다
+                windowInsets = topBarInsets,
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
@@ -268,6 +349,7 @@ private fun StayAliveDashboard(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             SessionHero(sessionActive)
+            if (webOpen) RevisitSite(onRevisitSite)
             SiteInput(url, onUrlChange, onOpenSite)
             StartActions(sessionActive, onOpenSite, onStartSession, onStopSession)
             PermissionSettings(
@@ -343,6 +425,29 @@ private fun SessionHero(active: Boolean) {
                 color = content.copy(alpha = 0.78f)
             )
         }
+    }
+}
+
+/** 홈으로 돌아와도 사이트 화면은 살아 있으므로, 재접속 없이 그대로 돌아가는 버튼 */
+@Composable
+private fun RevisitSite(onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Icon(painterResource(R.drawable.ic_history), contentDescription = null)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("사이트 재방문", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "열어 둔 화면으로 다시 접속 없이 돌아갑니다",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null)
     }
 }
 
